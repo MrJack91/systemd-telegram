@@ -105,20 +105,97 @@ If you want to send notifications on success, too, add another line with
 `OnSuccess` instead of `OnFailure`. Successful executions do not include journal
 logs.
 
+## Testing
+
+### On your system
+
+Install the current version from the repository root:
+
+```sh
+sudo make update
+```
+
+For `--user` units, check whether journald writes per-user journal files. If it
+does not, you need the `systemd-journal` group (see
+[Using `--user` units](#using---user-units)):
+
+```sh
+ls /var/log/journal/*/user-$(id -u).journal 2>/dev/null \
+  || echo "no per-user journal files: systemd-journal group required"
+id -nG | grep -qw systemd-journal && echo "in group systemd-journal"
+```
+
+After adding the group, log out and in again. With lingering enabled, also
+restart your user manager (`sudo systemctl restart user@$(id -u).service`) or
+reboot.
+
+Create a unit that fails, e.g. `~/.config/systemd/user/tg-test.service` (or
+`/etc/systemd/system/tg-test.service` to test a system unit, then use
+`sudo systemctl` without `--user` below):
+
+```ini
+[Unit]
+Description=Telegram test
+OnFailure=systemd-telegram@%n.service
+
+[Service]
+ExecStart=/bin/sh -c 'echo "hello from tg-test"; exit 1'
+```
+
+Start it:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user start tg-test.service
+```
+
+You should receive a Telegram message with a `.txt` attachment like this:
+
+```
+... systemd[...]: Started tg-test.service - Telegram test.
+... sh[...]: hello from tg-test
+... systemd[...]: tg-test.service: Main process exited, code=exited, status=1/FAILURE
+... systemd[...]: tg-test.service: Failed with result 'exit-code'.
+```
+
+If no message arrives, check the notification unit:
+
+```sh
+systemctl --user status systemd-telegram@tg-test.service.service
+journalctl --user -u systemd-telegram@tg-test.service.service -n 20
+```
+
+If the attachment says `No journal entries found for unit ...`, your user most
+likely cannot read the journal that holds the logs (see the group above).
+
+Clean up:
+
+```sh
+rm ~/.config/systemd/user/tg-test.service
+systemctl --user daemon-reload
+systemctl --user reset-failed
+```
+
+### Automated test
+
+`test/run.sh` starts systemd in a Docker container (privileged), lets a system
+unit and a user unit fail, and checks that the attached journal contains the
+unit's output. `curl` is replaced by a stub, so nothing is sent to Telegram.
+Each journald mode is tested in a fresh container: `persistent`
+(`SplitMode=uid`), `volatile` and `nosplit` (`SplitMode=none`).
+
+```sh
+docker build --build-context src=. -t systemd-telegram-test test/
+test/run.sh persistent volatile nosplit
+```
+
+All checks print `ok` and the run ends with `all checks passed`. Set `KEEP=1` to
+keep the container of a failed mode for debugging, or `SCRIPT=<path>` to test
+another version of the script without rebuilding the image.
+
 [telegram]: https://telegram.org/
 [botfather]: https://core.telegram.org/bots#6-botfather
 [systemd]: https://manpages.ubuntu.com/manpages/bionic/man1/systemd.1.html
 [systemd.service]: https://manpages.ubuntu.com/manpages/bionic/man5/systemd.service.5.html
 [make]: https://manpages.ubuntu.com/manpages/bionic/man1/make.1.html
 [install]: https://manpages.ubuntu.com/manpages/bionic/man1/install.1.html
-
-## Tests
-
-`test/run.sh` starts systemd in a Docker container (privileged), lets a system
-unit and a user unit fail, and checks that the attached journal contains the
-unit's output. `curl` is replaced by a stub, so nothing is sent to Telegram.
-
-```sh
-docker build --build-context src=. -t systemd-telegram-test test/
-test/run.sh persistent volatile nosplit
-```
