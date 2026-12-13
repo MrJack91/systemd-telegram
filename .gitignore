@@ -11,3 +11,4 @@
 !/usr/local/etc/systemd-telegram/*.env
 !/etc/systemd/system/*.service
 !/etc/systemd/user/*.service
+!/test/*

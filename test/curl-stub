@@ -1,0 +1,13 @@
+#!/bin/bash
+# Fake curl: stores the attached document (stdin) or the form fields in
+# /tmp/tg-out/<time>-<uid>.txt instead of sending them. Written atomically.
+mkdir -p /tmp/tg-out
+chmod 1777 /tmp/tg-out 2>/dev/null || true
+f="/tmp/tg-out/$(date +%s%N)-$(id -u).txt"
+for a in "$@"; do
+  if [[ "$a" == document=@-* ]]; then
+    cat > "$f.tmp" && mv "$f.tmp" "$f"
+    exit 0
+  fi
+done
+printf '%s\n' "$@" > "$f.tmp" && mv "$f.tmp" "$f"

@@ -77,6 +77,15 @@ Once obtained, both secrets need to be configured in
 To send notifications with `--user` units, you need to add the above bot secrets
 (or a new pair) to `~/.config/systemd-telegram/telegram.env`.
 
+The attached journal is read as your user. If journald does not write per-user
+journal files (`Storage=volatile`, or `SplitMode=none` in `journald.conf`),
+user unit logs end up in the system journal, and your user needs to be in the
+`systemd-journal` group to read them:
+
+```sh
+sudo usermod -aG systemd-journal "$USER"   # re-login afterwards
+```
+
 ### Send notifications on failure
 
 To send a notification on failure (including the journal logs), you must create
@@ -102,3 +111,14 @@ logs.
 [systemd.service]: https://manpages.ubuntu.com/manpages/bionic/man5/systemd.service.5.html
 [make]: https://manpages.ubuntu.com/manpages/bionic/man1/make.1.html
 [install]: https://manpages.ubuntu.com/manpages/bionic/man1/install.1.html
+
+## Tests
+
+`test/run.sh` starts systemd in a Docker container (privileged), lets a system
+unit and a user unit fail, and checks that the attached journal contains the
+unit's output. `curl` is replaced by a stub, so nothing is sent to Telegram.
+
+```sh
+docker build --build-context src=. -t systemd-telegram-test test/
+test/run.sh persistent volatile nosplit
+```

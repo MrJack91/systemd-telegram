@@ -62,12 +62,67 @@ read_unit_property() {
   systemctl show "$1" "$2" --value -p "$3"
 }
 
+# The unit's output reaches journald through a stream socket that is read
+# asynchronously, so it may not be in the journal yet when OnFailure= starts
+# us. Wait up to 2 seconds for the first matching entry.
+#
+# arguments:
+#   journalctl arguments
+wait_for_journal() {
+  for _ in {1..20}; do
+    if [[ -n "$(journalctl -q -n 1 "$@" 2>/dev/null || true)" ]]; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+# Prints the journal of the unit's last run.
+#
+# The invocation ID is not used to match: journald reads a process's unit and
+# invocation ID from its cgroup, and that is gone when the process exits before
+# journald handles its output (a unit that fails right at start). Such lines
+# only carry _PID and _UID. So this matches, since the unit was last started:
+# the unit's own output, the service manager's messages about it, and anything
+# logged by its main process.
+#
 # arguments:
 #   system_or_user_flag
 #   unitname
 read_unit_journal() {
-  invocation_id="$(read_unit_property "$1" "$2" "InvocationID")"
-  journalctl "$1" -u "$2" -n "10000" _SYSTEMD_INVOCATION_ID="${invocation_id}"
+  since="$(systemctl "$1" show "$2" --value -p InactiveExitTimestamp --timestamp=us+utc 2>/dev/null || true)"
+  main_pid="$(read_unit_property "$1" "$2" "ExecMainPID")"
+
+  args=(-q -n "10000")
+  if [[ -n "${since}" ]]; then
+    args+=(--since "${since}")
+  fi
+
+  if [[ "$1" == "--system" ]]; then
+    args+=(--system)
+    owner=()
+    matches=(_SYSTEMD_UNIT="$2" + UNIT="$2" _PID=1 + COREDUMP_UNIT="$2")
+  else
+    # Do not pass --user: it only reads the per-user journal files, which do
+    # not exist with Storage=volatile or SplitMode=none. Read all journals we
+    # may read instead, restricted to our own UID.
+    owner=(_UID="$(id -u)")
+    matches=("${owner[@]}" _SYSTEMD_USER_UNIT="$2" + "${owner[@]}" USER_UNIT="$2")
+  fi
+
+  if [[ "${main_pid:-0}" != "0" ]]; then
+    pid_match=("${owner[@]}" _PID="${main_pid}")
+    wait_for_journal "${args[@]}" "${pid_match[@]}" || true
+    matches+=(+ "${pid_match[@]}")
+  fi
+
+  output="$(journalctl "${args[@]}" "${matches[@]}" || true)"
+  if [[ -z "${output}" ]]; then
+    output="No journal entries found for unit $2${since:+ since ${since}}."
+  fi
+
+  echo "${output}"
 }
 
 # arguments:
